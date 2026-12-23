@@ -41,3 +41,11 @@ def test_missing_booktitle_detected():
 def test_clean_file_is_ok():
     clean = "@misc{a, title={Only Title}}"
     assert audit(parse_bibtex(clean)).ok
+
+
+def test_in_review_article_warns_instead_of_failing():
+    bib = "@article{a, author={A}, title={T}, year={2026}, note={in review}}"
+    report = audit(parse_bibtex(bib))
+    assert report.ok
+    assert report.warnings == {"a": ["journal"]}
+    assert not report.missing_fields
