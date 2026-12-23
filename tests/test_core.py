@@ -1,0 +1,43 @@
+from bibcheck.core import audit, parse_bibtex
+
+SAMPLE = """
+@article{smith2024,
+  author = {Smith, Jane},
+  title = {A Study of {Nested} Braces},
+  journal = {Journal of Examples},
+  year = {2024},
+  doi = {10.1000/xyz123}
+}
+@article{smith2024copy,
+  author = {Smith, Jane},
+  title = {A study of nested braces},
+  journal = {Journal of Examples},
+  year = {2024},
+  doi = {https://doi.org/10.1000/XYZ123}
+}
+@inproceedings{lee2023,
+  author = {Lee, Kim},
+  title = {Missing Venue Paper},
+  year = {2023}
+}
+"""
+
+
+def test_parse_counts_entries():
+    assert len(parse_bibtex(SAMPLE)) == 3
+
+
+def test_duplicate_doi_and_title_detected():
+    report = audit(parse_bibtex(SAMPLE))
+    assert "10.1000/xyz123" in report.duplicate_dois
+    assert report.duplicate_titles
+
+
+def test_missing_booktitle_detected():
+    report = audit(parse_bibtex(SAMPLE))
+    assert report.missing_fields["lee2023"] == ["booktitle"]
+
+
+def test_clean_file_is_ok():
+    clean = "@misc{a, title={Only Title}}"
+    assert audit(parse_bibtex(clean)).ok
