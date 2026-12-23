@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bibcheck"
-version = "0.2.0"
+version = "0.2.1"
 description = "Audit BibTeX files for duplicate keys, DOIs, titles and missing fields"
 readme = "README.md"
 requires-python = ">=3.10"
