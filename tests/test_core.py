@@ -49,3 +49,24 @@ def test_in_review_article_warns_instead_of_failing():
     assert report.ok
     assert report.warnings == {"a": ["journal"]}
     assert not report.missing_fields
+
+
+def test_same_title_different_years_warns_instead_of_failing():
+    bib = (
+        "@misc{a, title={Same Title}, year={2022}}\n"
+        "@misc{b, title={Same title}, year={2025}}"
+    )
+    report = audit(parse_bibtex(bib))
+    assert report.ok
+    assert report.warning_titles == {"same title": ["a", "b"]}
+    assert not report.duplicate_titles
+
+
+def test_same_title_same_year_still_fails():
+    bib = (
+        "@misc{a, title={Same Title}, year={2024}}\n"
+        "@misc{b, title={Same title}, year={2024}}"
+    )
+    report = audit(parse_bibtex(bib))
+    assert not report.ok
+    assert report.duplicate_titles == {"same title": ["a", "b"]}
