@@ -74,6 +74,7 @@ class Report:
     duplicate_dois: dict[str, list[str]]
     duplicate_titles: dict[str, list[str]]
     missing_fields: dict[str, list[str]]
+    warnings: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -90,6 +91,7 @@ def audit(entries: list[Entry]) -> Report:
     by_doi: dict[str, list[str]] = {}
     by_title: dict[str, list[str]] = {}
     missing: dict[str, list[str]] = {}
+    warnings: dict[str, list[str]] = {}
 
     for entry in entries:
         seen_keys[entry.key] = seen_keys.get(entry.key, 0) + 1
@@ -99,7 +101,14 @@ def audit(entries: list[Entry]) -> Report:
             by_title.setdefault(entry.normalized_title, []).append(entry.key)
         required = REQUIRED_FIELDS.get(entry.entry_type, ("title", "year"))
         absent = [name for name in required if not entry.fields.get(name)]
-        if absent:
+        note = entry.fields.get("note", "").lower()
+        if absent == ["journal"] and any(
+            marker in note
+            for marker in ("in review", "under review", "submitted", "preprint")
+        ):
+            # A manuscript still in review has no journal yet; warn, don't fail.
+            warnings[entry.key] = absent
+        elif absent:
             missing[entry.key] = absent
 
     return Report(
@@ -108,12 +117,13 @@ def audit(entries: list[Entry]) -> Report:
         duplicate_dois={d: ks for d, ks in by_doi.items() if len(ks) > 1},
         duplicate_titles={t: ks for t, ks in by_title.items() if len(ks) > 1},
         missing_fields=missing,
+        warnings=warnings,
     )
 
 
 def render(report: Report) -> str:
     lines = [f"Entries checked: {report.total}"]
-    if report.ok:
+    if report.ok and not report.warnings:
         lines.append("No problems found.")
         return "\n".join(lines)
     for key in report.duplicate_keys:
@@ -124,4 +134,6 @@ def render(report: Report) -> str:
         lines.append(f'DUPLICATE TITLE "{title}": {", ".join(keys)}')
     for key, absent in sorted(report.missing_fields.items()):
         lines.append(f"MISSING FIELDS {key}: {', '.join(absent)}")
+    for key, absent in sorted(report.warnings.items()):
+        lines.append(f"WARNING {key}: missing {', '.join(absent)} (noted as in review)")
     return "\n".join(lines)
