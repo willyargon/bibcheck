@@ -20,7 +20,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit the report as JSON")
     args = parser.parse_args(argv)
 
-    text = Path(args.file).read_text(encoding="utf-8", errors="replace")
+    try:
+        text = Path(args.file).read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        print(f"bibcheck: cannot read {args.file}: {exc.strerror or exc}",
+              file=sys.stderr)
+        return 2
     report = audit(parse_bibtex(text))
     if args.json:
         print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
