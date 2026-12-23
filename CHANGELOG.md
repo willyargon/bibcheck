@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.1
+
+Found by a bulk audit of 11 real bibliographies (2,524 entries) plus 417
+fuzz runs (mutations, truncations, garbage, pathological inputs; no
+crashes):
+
+- Entries delimited with parentheses, `@article(...)`, are now parsed
+  instead of silently skipped.
+- A field repeated within one entry now produces a WARNING instead of
+  silently overwriting.
+- The CLI reports unreadable files with a plain message and exit code 2
+  instead of a traceback.
+
 ## 0.2.0
 
 Found by auditing seven real bibliographies (2,200+ entries) plus an
