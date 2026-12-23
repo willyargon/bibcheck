@@ -6,7 +6,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-ENTRY_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.IGNORECASE)
+ENTRY_RE = re.compile(r"@(\w+)\s*([{\(])\s*([^,\s]+)\s*,", re.IGNORECASE)
 FIELD_RE = re.compile(
     r"(\w+)\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\"[^\"]*\"|[^,\n]+)", re.IGNORECASE
 )
@@ -24,6 +24,7 @@ class Entry:
     entry_type: str
     key: str
     fields: dict[str, str] = field(default_factory=dict)
+    duplicate_fields: list[str] = field(default_factory=list)
 
     @property
     def doi(self) -> str:
@@ -49,10 +50,30 @@ def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def _entry_end(text: str, start: int, opener: str) -> int:
+    """Index just past the entry's closing delimiter ({...} or (...))."""
+    closer = "}" if opener == "{" else ")"
+    depth = 1
+    brace_depth = 0
+    i = start
+    while i < len(text) and depth:
+        char = text[i]
+        if opener == "(" and char == "{":
+            brace_depth += 1
+        elif opener == "(" and char == "}" and brace_depth:
+            brace_depth -= 1
+        elif brace_depth == 0 and char == opener:
+            depth += 1
+        elif brace_depth == 0 and char == closer:
+            depth -= 1
+        i += 1
+    return i
+
+
 def parse_bibtex(text: str) -> list[Entry]:
     """Parse BibTeX entries. Handles nested braces one level deep."""
     entries: list[Entry] = []
-    special_re = re.compile(r"@(comment|preamble|string)\s*\{", re.IGNORECASE)
+    special_re = re.compile(r"@(comment|preamble|string)\s*([{\(])", re.IGNORECASE)
     pos = 0
     while True:
         match = ENTRY_RE.search(text, pos)
@@ -60,32 +81,22 @@ def parse_bibtex(text: str) -> list[Entry]:
         if special and (not match or special.start() <= match.start()):
             # Skip the whole @comment/@preamble/@string body so examples
             # nested inside it are never parsed as real entries.
-            depth = 1
-            i = special.end()
-            while i < len(text) and depth:
-                if text[i] == "{":
-                    depth += 1
-                elif text[i] == "}":
-                    depth -= 1
-                i += 1
-            pos = i
+            pos = _entry_end(text, special.end(), special.group(2))
             continue
         if not match:
             break
         entry_type = match.group(1).lower()
-        # Find the matching closing brace for this entry.
-        depth = 1
-        i = match.end()
-        while i < len(text) and depth:
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-            i += 1
+        i = _entry_end(text, match.end(), match.group(2))
         pos = i
         body = text[match.end(): i - 1]
-        fields = {m.group(1).lower(): _clean(m.group(2)) for m in FIELD_RE.finditer(body)}
-        entries.append(Entry(entry_type, match.group(2), fields))
+        fields: dict[str, str] = {}
+        duplicate_fields: list[str] = []
+        for m in FIELD_RE.finditer(body):
+            name = m.group(1).lower()
+            if name in fields and name not in duplicate_fields:
+                duplicate_fields.append(name)
+            fields[name] = _clean(m.group(2))
+        entries.append(Entry(entry_type, match.group(3), fields, duplicate_fields))
     return entries
 
 
@@ -98,6 +109,7 @@ class Report:
     missing_fields: dict[str, list[str]]
     warnings: dict[str, list[str]] = field(default_factory=dict)
     warning_titles: dict[str, list[str]] = field(default_factory=dict)
+    field_warnings: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -172,12 +184,20 @@ def audit(entries: list[Entry]) -> Report:
         missing_fields=missing,
         warnings=warnings,
         warning_titles=warning_titles,
+        field_warnings={
+            e.key: e.duplicate_fields for e in entries if e.duplicate_fields
+        },
     )
 
 
 def render(report: Report) -> str:
     lines = [f"Entries checked: {report.total}"]
-    if report.ok and not report.warnings and not report.warning_titles:
+    if (
+        report.ok
+        and not report.warnings
+        and not report.warning_titles
+        and not report.field_warnings
+    ):
         lines.append("No problems found.")
         return "\n".join(lines)
     for key in report.duplicate_keys:
@@ -194,4 +214,6 @@ def render(report: Report) -> str:
         lines.append(
             f'WARNING SAME TITLE "{title}": {", ".join(keys)} (different years)'
         )
+    for key, names in sorted(report.field_warnings.items()):
+        lines.append(f"WARNING {key}: duplicate field(s) {', '.join(names)}")
     return "\n".join(lines)
