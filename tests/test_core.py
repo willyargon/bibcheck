@@ -113,3 +113,16 @@ def test_accented_title_matches_unaccented():
     )
     report = audit(parse_bibtex(bib))
     assert report.duplicate_titles
+
+def test_parenthesis_delimited_entry_is_parsed():
+    bib = "@article(a, author={A}, title={T (revised)}, journal={J}, year={2024})"
+    entries = parse_bibtex(bib)
+    assert [e.key for e in entries] == ["a"]
+    assert audit(entries).ok
+
+
+def test_duplicate_field_warns():
+    bib = "@misc{a, title={One}, title={Two}, year={2024}}"
+    report = audit(parse_bibtex(bib))
+    assert report.ok
+    assert report.field_warnings == {"a": ["title"]}
