@@ -75,6 +75,7 @@ class Report:
     duplicate_titles: dict[str, list[str]]
     missing_fields: dict[str, list[str]]
     warnings: dict[str, list[str]] = field(default_factory=dict)
+    warning_titles: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -89,7 +90,7 @@ class Report:
 def audit(entries: list[Entry]) -> Report:
     seen_keys: dict[str, int] = {}
     by_doi: dict[str, list[str]] = {}
-    by_title: dict[str, list[str]] = {}
+    by_title: dict[str, list[Entry]] = {}
     missing: dict[str, list[str]] = {}
     warnings: dict[str, list[str]] = {}
 
@@ -98,7 +99,7 @@ def audit(entries: list[Entry]) -> Report:
         if entry.doi:
             by_doi.setdefault(entry.doi, []).append(entry.key)
         if entry.normalized_title:
-            by_title.setdefault(entry.normalized_title, []).append(entry.key)
+            by_title.setdefault(entry.normalized_title, []).append(entry)
         required = REQUIRED_FIELDS.get(entry.entry_type, ("title", "year"))
         absent = [name for name in required if not entry.fields.get(name)]
         note = entry.fields.get("note", "").lower()
@@ -111,19 +112,33 @@ def audit(entries: list[Entry]) -> Report:
         elif absent:
             missing[entry.key] = absent
 
+    duplicate_titles: dict[str, list[str]] = {}
+    warning_titles: dict[str, list[str]] = {}
+    for title, group in by_title.items():
+        if len(group) < 2:
+            continue
+        years = [e.fields.get("year", "").strip() for e in group]
+        keys = [e.key for e in group]
+        if all(years) and len(set(years)) == len(years):
+            # Same title in different years is usually a conference abstract
+            # presented repeatedly, not a duplicate record. Warn only.
+            warning_titles[title] = keys
+        else:
+            duplicate_titles[title] = keys
     return Report(
         total=len(entries),
         duplicate_keys=sorted(k for k, n in seen_keys.items() if n > 1),
         duplicate_dois={d: ks for d, ks in by_doi.items() if len(ks) > 1},
-        duplicate_titles={t: ks for t, ks in by_title.items() if len(ks) > 1},
+        duplicate_titles=duplicate_titles,
         missing_fields=missing,
         warnings=warnings,
+        warning_titles=warning_titles,
     )
 
 
 def render(report: Report) -> str:
     lines = [f"Entries checked: {report.total}"]
-    if report.ok and not report.warnings:
+    if report.ok and not report.warnings and not report.warning_titles:
         lines.append("No problems found.")
         return "\n".join(lines)
     for key in report.duplicate_keys:
@@ -136,4 +151,8 @@ def render(report: Report) -> str:
         lines.append(f"MISSING FIELDS {key}: {', '.join(absent)}")
     for key, absent in sorted(report.warnings.items()):
         lines.append(f"WARNING {key}: missing {', '.join(absent)} (noted as in review)")
+    for title, keys in sorted(report.warning_titles.items()):
+        lines.append(
+            f'WARNING SAME TITLE "{title}": {", ".join(keys)} (different years)'
+        )
     return "\n".join(lines)
