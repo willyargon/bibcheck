@@ -70,3 +70,46 @@ def test_same_title_same_year_still_fails():
     report = audit(parse_bibtex(bib))
     assert not report.ok
     assert report.duplicate_titles == {"same title": ["a", "b"]}
+
+
+def test_doi_prefix_and_trailing_punctuation_normalized():
+    bib = (
+        "@article{a, author={A}, title={One}, journal={J}, year={2024},"
+        " doi={doi:10.1000/ABC.}}\n"
+        "@article{b, author={A}, title={Two}, journal={J}, year={2024},"
+        " doi={https://doi.org/10.1000/abc}}"
+    )
+    report = audit(parse_bibtex(bib))
+    assert report.duplicate_dois == {"10.1000/abc": ["a", "b"]}
+
+
+def test_comment_body_is_not_parsed_as_entries():
+    bib = "@comment{example @article{fake, title={Nope}}}\n@misc{real, title={Real}}"
+    entries = parse_bibtex(bib)
+    assert [e.key for e in entries] == ["real"]
+
+
+def test_biblatex_aliases_satisfy_required_fields():
+    bib = (
+        "@article{a, author={A}, title={T}, journaltitle={Science},"
+        " date={2022-05-01}}"
+    )
+    assert audit(parse_bibtex(bib)).ok
+
+
+def test_editor_crossref_and_online_exemptions():
+    bib = (
+        "@book{b, editor={E}, title={T}, publisher={P}, year={2020}}\n"
+        "@inproceedings{c, author={A}, title={T2}, crossref={proc}}\n"
+        "@online{d, title={Site}, url={https://example.com}}"
+    )
+    assert audit(parse_bibtex(bib)).ok
+
+
+def test_accented_title_matches_unaccented():
+    bib = (
+        "@misc{a, title={Étude sur les réseaux}, year={2023}}\n"
+        "@misc{b, title={Etude sur les reseaux}, year={2023}}"
+    )
+    report = audit(parse_bibtex(bib))
+    assert report.duplicate_titles
