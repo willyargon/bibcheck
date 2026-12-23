@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Same title in different years now warns instead of failing: repeated
+  conference abstracts legitimately share a title across years. Same title
+  in the same year is still reported as a duplicate. Found by auditing a
+  real 165-entry, DOI-dense physics bibliography.
+
 ## 0.1.1
 
 - Articles noted as "in review" / "under review" / "submitted" / "preprint"
