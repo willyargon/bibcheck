@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 ENTRY_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.IGNORECASE)
@@ -28,11 +29,14 @@ class Entry:
     def doi(self) -> str:
         raw = self.fields.get("doi", "").strip().lower()
         raw = re.sub(r"^https?://(dx\.)?doi\.org/", "", raw)
-        return raw.strip()
+        raw = re.sub(r"^doi:\s*", "", raw)
+        return raw.strip().rstrip(".,;")
 
     @property
     def normalized_title(self) -> str:
         title = self.fields.get("title", "").lower()
+        title = unicodedata.normalize("NFKD", title)
+        title = "".join(c for c in title if not unicodedata.combining(c))
         return re.sub(r"[^a-z0-9]+", " ", title).strip()
 
 
@@ -48,10 +52,27 @@ def _clean(value: str) -> str:
 def parse_bibtex(text: str) -> list[Entry]:
     """Parse BibTeX entries. Handles nested braces one level deep."""
     entries: list[Entry] = []
-    for match in ENTRY_RE.finditer(text):
-        entry_type = match.group(1).lower()
-        if entry_type in {"comment", "preamble", "string"}:
+    special_re = re.compile(r"@(comment|preamble|string)\s*\{", re.IGNORECASE)
+    pos = 0
+    while True:
+        match = ENTRY_RE.search(text, pos)
+        special = special_re.search(text, pos)
+        if special and (not match or special.start() <= match.start()):
+            # Skip the whole @comment/@preamble/@string body so examples
+            # nested inside it are never parsed as real entries.
+            depth = 1
+            i = special.end()
+            while i < len(text) and depth:
+                if text[i] == "{":
+                    depth += 1
+                elif text[i] == "}":
+                    depth -= 1
+                i += 1
+            pos = i
             continue
+        if not match:
+            break
+        entry_type = match.group(1).lower()
         # Find the matching closing brace for this entry.
         depth = 1
         i = match.end()
@@ -61,6 +82,7 @@ def parse_bibtex(text: str) -> list[Entry]:
             elif text[i] == "}":
                 depth -= 1
             i += 1
+        pos = i
         body = text[match.end(): i - 1]
         fields = {m.group(1).lower(): _clean(m.group(2)) for m in FIELD_RE.finditer(body)}
         entries.append(Entry(entry_type, match.group(2), fields))
@@ -101,7 +123,23 @@ def audit(entries: list[Entry]) -> Report:
         if entry.normalized_title:
             by_title.setdefault(entry.normalized_title, []).append(entry)
         required = REQUIRED_FIELDS.get(entry.entry_type, ("title", "year"))
-        absent = [name for name in required if not entry.fields.get(name)]
+        if entry.entry_type in {"online", "misc", "software", "manual"}:
+            required = ("title",)
+        present = dict(entry.fields)
+        # biblatex aliases and common substitutes
+        if present.get("journaltitle"):
+            present.setdefault("journal", present["journaltitle"])
+        if present.get("date") and not present.get("year"):
+            year_match = re.search(r"\d{4}", present["date"])
+            if year_match:
+                present["year"] = year_match.group(0)
+        if present.get("editor"):
+            present.setdefault("author", present["editor"])
+        if present.get("crossref"):
+            # booktitle/year are inherited from the crossref target
+            present.setdefault("booktitle", "crossref")
+            present.setdefault("year", "crossref")
+        absent = [name for name in required if not present.get(name)]
         note = entry.fields.get("note", "").lower()
         if absent == ["journal"] and any(
             marker in note
@@ -125,6 +163,7 @@ def audit(entries: list[Entry]) -> Report:
             warning_titles[title] = keys
         else:
             duplicate_titles[title] = keys
+
     return Report(
         total=len(entries),
         duplicate_keys=sorted(k for k, n in seen_keys.items() if n > 1),
